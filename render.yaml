@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: snapfetch-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: MAX_FILESIZE_MB
+        value: "250"
+      - key: RATE_LIMIT_INFO
+        value: "30/minute"
+      - key: RATE_LIMIT_DOWNLOAD
+        value: "10/minute"
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ALLOWED_ORIGIN_REGEX
+        sync: false
