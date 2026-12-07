@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 PlatformType = Literal["youtube", "tiktok", "instagram", "pinterest"]
 DownloadMode = Literal["video", "audio", "image"]
-QualityOption = Literal["best", "1080", "720", "480", "360", "320kbps", "192kbps", "original"]
+OutputFormat = Literal["mp4", "webm", "mp3", "m4a", "opus", "flac", "wav", "jpg", "png", "webp", "gif"]
 
 
 class UrlRequest(BaseModel):
@@ -15,7 +15,7 @@ class FormatOption(BaseModel):
     id: str
     label: str
     mode: DownloadMode
-    quality: QualityOption
+    quality: str
     ext: str
     note: Optional[str] = None
 
@@ -23,7 +23,7 @@ class FormatOption(BaseModel):
 class MediaInfoResponse(BaseModel):
     title: str
     platform: PlatformType
-    media_type: Literal["video", "image"]
+    media_type: DownloadMode
     thumbnail: Optional[str] = None
     uploader: Optional[str] = None
     duration: Optional[int] = None

@@ -33,7 +33,7 @@ async def _fetch_pinterest_html(url: str, timeout: int) -> Tuple[str, str]:
         for _ in range(6):
             parsed = urlparse(current_url)
             host = (parsed.hostname or "").lower().rstrip(".")
-            if parsed.scheme not in ("http", "https") or not is_allowed_pinterest_host(host):
+            if parsed.scheme not in ("http", "https") or parsed.username or parsed.password or not is_allowed_pinterest_host(host):
                 raise HTTPException(status_code=400, detail="Pinterest redirect left allowed domains.")
 
             resp = await client.get(current_url)
@@ -91,6 +91,8 @@ async def fetch_pinterest_image_info(url: str, timeout: int = 20) -> Tuple[Media
     og_title_tag = soup.find("meta", attrs={"property": "og:title"})
 
     og_image = og_image_tag.get("content", "").strip() if og_image_tag else ""
+    if soup.find("meta", property=re.compile(r"^og:video(?::.*)?$")):
+        raise HTTPException(status_code=422, detail="Pinterest did not provide a downloadable stream for this video pin.")
     if not og_image:
         raise HTTPException(status_code=400, detail="No downloadable video or image found on this Pinterest link.")
 
@@ -109,11 +111,10 @@ async def fetch_pinterest_image_info(url: str, timeout: int = 20) -> Tuple[Media
         formats=[
             FormatOption(
                 id="image-original",
-                label="Original Image (High Resolution)",
+                label="Original image",
                 mode="image",
                 quality="original",
                 ext=ext,
-                note="No watermark",
             )
         ],
     )

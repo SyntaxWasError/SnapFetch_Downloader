@@ -1,7 +1,7 @@
 import { Innertube } from "youtubei.js";
 
 import type { DownloadMode, FormatOption, MediaInfoResponse } from "@/lib/api";
-import { resolveWithCobalt, type ResolvedStream } from "./cobalt";
+import type { ResolvedStream } from "./cobalt";
 import { ApiError, sanitizeFilename } from "../validators";
 
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -13,6 +13,11 @@ function getInnertube(): Promise<Innertube> {
     cachedClientPromise = Innertube.create({
       generate_session_locally: true,
       retrieve_player: true,
+      fetch: (input, init) => {
+        const timeout = AbortSignal.timeout(7000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+        return fetch(input, { ...init, signal });
+      },
     }).catch((err) => {
       cachedClientPromise = null;
       throw err;
@@ -46,78 +51,58 @@ export function extractYouTubeVideoId(rawUrl: string): string {
   return id;
 }
 
-export async function extractYouTubeInfo(url: string): Promise<MediaInfoResponse> {
+async function loadYouTube(url: string) {
   const videoId = extractYouTubeVideoId(url);
-  const yt = await getInnertube();
-
-  let info;
   try {
-    info = await yt.getBasicInfo(videoId);
-  } catch (err) {
-    throw new ApiError(
-      `Could not load YouTube video details: ${err instanceof Error ? err.message : "unknown error"}`,
-      400,
-    );
+    const yt = await getInnertube();
+    return { yt, videoId, info: await yt.getBasicInfo(videoId) };
+  } catch {
+    throw new ApiError("YouTube could not provide streams to this download server.", 503);
+  }
+}
+
+type YouTubeResult = Awaited<ReturnType<typeof loadYouTube>>;
+
+function shortEdge({ height, width }: { height?: number; width?: number }) {
+  return height && width ? Math.min(height, width) : height || width || 0;
+}
+
+function directStreams(info: YouTubeResult["info"]) {
+  const streaming = info.streaming_data;
+  const video = (streaming?.formats || [])
+    .filter((f) => f.has_video && f.has_audio && /^video\/mp4\b/.test(f.mime_type))
+    .sort((a, b) => shortEdge(b) - shortEdge(a) || (b.bitrate || 0) - (a.bitrate || 0));
+  const audio = (streaming?.adaptive_formats || [])
+    .filter((f) => f.has_audio && !f.has_video && /^audio\/mp4\b/.test(f.mime_type))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+  return { video, audio };
+}
+
+export async function extractYouTubeInfo(url: string): Promise<MediaInfoResponse> {
+  const { info, videoId } = await loadYouTube(url);
+  const { video, audio } = directStreams(info);
+  const formats: FormatOption[] = [];
+  if (video.length) {
+    formats.push({ id: "video-mp4-best", label: "Best available", mode: "video", quality: "best", ext: "mp4" });
+    const heights = new Set(video.map(shortEdge).filter(Boolean));
+    for (const height of heights) {
+      formats.push({ id: "video-mp4-" + height, label: height + "p", mode: "video", quality: String(height), ext: "mp4" });
+    }
+  }
+  if (audio.length) formats.push({ id: "audio-m4a-best", label: "M4A · AAC", mode: "audio", quality: "best", ext: "m4a" });
+  if (!formats.length) {
+    throw new ApiError("YouTube did not provide a downloadable stream to this server. Check that the video is public and try again.", 422);
   }
 
   const basic = info.basic_info;
-  const title = basic.title || "YouTube Video";
-  const thumbnails = basic.thumbnail || [];
-  const thumbnail = thumbnails[thumbnails.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-  const uploader = basic.author || basic.channel?.name || null;
-  const duration = typeof basic.duration === "number" ? basic.duration : null;
-
-  const streaming = info.streaming_data;
-  const combinedFormats = (streaming?.formats || []).filter((f) => f.has_video && f.has_audio);
-  const heights = Array.from(
-    new Set(
-      combinedFormats
-        .map((f) => f.height)
-        .filter((h): h is number => typeof h === "number" && h > 0),
-    ),
-  ).sort((a, b) => b - a);
-
-  const formats: FormatOption[] = [
-    {
-      id: "video-best",
-      label: heights[0] ? `Best Video · ${heights[0]}p (MP4)` : "Best Quality Video (MP4)",
-      mode: "video",
-      quality: "best",
-      ext: "mp4",
-      note: "Video + Audio",
-    },
-  ];
-
-  for (const target of [720, 480, 360]) {
-    if (heights.includes(target) && target !== heights[0]) {
-      formats.push({
-        id: `video-${target}`,
-        label: `Video ${target}p (MP4)`,
-        mode: "video",
-        quality: String(target),
-        ext: "mp4",
-        note: "Video + Audio",
-      });
-    }
-  }
-
-  formats.push({
-    id: "audio-m4a",
-    label: "Audio Only (M4A)",
-    mode: "audio",
-    quality: "192kbps",
-    ext: "m4a",
-    note: "Direct audio stream",
-  });
-
   return {
-    title,
+    title: basic.title || "YouTube Video",
     platform: "youtube",
-    media_type: "video",
-    thumbnail,
-    uploader,
-    duration,
-    webpage_url: `https://www.youtube.com/watch?v=${videoId}`,
+    media_type: video.length ? "video" : "audio",
+    thumbnail: basic.thumbnail?.at(-1)?.url || "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg",
+    uploader: basic.author || basic.channel?.name || null,
+    duration: typeof basic.duration === "number" ? basic.duration : null,
+    webpage_url: "https://www.youtube.com/watch?v=" + videoId,
     formats,
   };
 }
@@ -126,70 +111,28 @@ export async function resolveYouTubeDownload(
   url: string,
   mode: DownloadMode,
   quality: string,
+  format: string | null,
 ): Promise<ResolvedStream> {
-  const videoId = extractYouTubeVideoId(url);
-
+  const { yt, info } = await loadYouTube(url);
+  const { video, audio } = directStreams(info);
+  let selected;
+  if (mode === "video" && (!format || format === "mp4")) {
+    selected = quality === "best" ? video[0] : video.find((stream) => String(shortEdge(stream)) === quality);
+  } else if (mode === "audio" && (!format || format === "m4a") && (quality === "best" || (!format && quality === "192kbps"))) {
+    selected = audio[0];
+  }
+  if (!selected) {
+    throw new ApiError("The requested YouTube format is unavailable. Check the link again.", 422);
+  }
   try {
-    const yt = await getInnertube();
-    const info = await yt.getInfo(videoId);
-    const baseName = sanitizeFilename(info.basic_info.title || "", "youtube_media");
-    const streaming = info.streaming_data;
-
-    if (!streaming) {
-      throw new ApiError("YouTube did not return playable streams for this video.", 400);
-    }
-
-    if (mode === "audio") {
-      const audioFormats = (streaming.adaptive_formats || [])
-        .filter((f) => f.has_audio && !f.has_video)
-        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-
-      const preferredAudio =
-        audioFormats.find((f) => (f.mime_type || "").includes("audio/mp4")) || audioFormats[0];
-
-      if (!preferredAudio) {
-        throw new ApiError("No downloadable audio stream was found for this YouTube video.", 400);
-      }
-
-      const streamUrl = await preferredAudio.decipher(yt.session.player);
-      const isM4a = (preferredAudio.mime_type || "").includes("audio/mp4");
-      return {
-        downloadUrl: streamUrl,
-        filename: `${baseName}.${isM4a ? "m4a" : "webm"}`,
-        contentType: isM4a ? "audio/mp4" : "audio/webm",
-      };
-    }
-
-    const combined = (streaming.formats || [])
-      .filter((f) => f.has_video && f.has_audio)
-      .sort((a, b) => (b.height || 0) - (a.height || 0));
-
-    if (combined.length === 0) {
-      throw new ApiError(
-        "No direct combined MP4 stream is available for this YouTube video on serverless mode.",
-        400,
-      );
-    }
-
-    const numericTarget = Number.parseInt(quality, 10);
-    const chosen =
-      Number.isFinite(numericTarget)
-        ? combined.find((f) => (f.height || 0) <= numericTarget) || combined[combined.length - 1]
-        : combined[0];
-
-    const streamUrl = await chosen.decipher(yt.session.player);
+    const downloadUrl = await selected.decipher(yt.session.player);
+    const stem = sanitizeFilename(info.basic_info.title || "", "youtube_media");
     return {
-      downloadUrl: streamUrl,
-      filename: `${baseName}.mp4`,
-      contentType: "video/mp4",
+      downloadUrl,
+      filename: stem + (mode === "video" ? ".mp4" : ".m4a"),
+      contentType: mode === "video" ? "video/mp4" : "audio/mp4",
     };
-  } catch (err) {
-    const cobalt = await resolveWithCobalt(url, mode, quality);
-    if (cobalt) return cobalt;
-    if (err instanceof ApiError) throw err;
-    throw new ApiError(
-      `YouTube blocked or failed stream extraction on this server IP (${err instanceof Error ? err.message : "blocked"}). Try again or configure COBALT_API_URL in Vercel env vars.`,
-      502,
-    );
+  } catch {
+    throw new ApiError("YouTube could not provide a playable stream to this download server.", 503);
   }
 }

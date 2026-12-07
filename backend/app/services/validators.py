@@ -1,7 +1,8 @@
 import re
 from typing import Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
+import httpx
 from fastapi import HTTPException
 
 from app.schemas import PlatformType
@@ -34,6 +35,8 @@ PINTEREST_HOST_RE = re.compile(
     r"^(?:[a-z]{2,3}\.)?(?:www\.)?pinterest\.(?:com|co\.uk|ca|de|fr|jp|es|it|com\.au|com\.mx|ph|cl|pt|at|ch|dk|ie|nz|se|kr|id)$"
 )
 PINIMG_HOST_RE = re.compile(r"^i\.pinimg\.com$")
+INSTAGRAM_POST_RE = re.compile(r"^/(?!share/)(?:[^/]+/)?(p|reels?|tv)/([a-z0-9_-]+)(?:/|$)", re.I)
+INSTAGRAM_SHARE_RE = re.compile(r"^/share/(?:(?:reels?|p)/)?[a-z0-9_-]+/?$", re.I)
 
 
 def is_allowed_pinterest_host(host: str) -> bool:
@@ -42,7 +45,11 @@ def is_allowed_pinterest_host(host: str) -> bool:
 
 def validate_and_detect_platform(raw_url: str) -> Tuple[str, PlatformType]:
     url = raw_url.strip()
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid media URL.") from exc
 
     if parsed.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
@@ -50,7 +57,7 @@ def validate_and_detect_platform(raw_url: str) -> Tuple[str, PlatformType]:
     if parsed.username or parsed.password:
         raise HTTPException(status_code=400, detail="URLs with embedded credentials are not allowed.")
 
-    if parsed.port not in (None, 80, 443):
+    if port not in (None, 80, 443):
         raise HTTPException(status_code=400, detail="Non-standard ports are not allowed.")
 
     host = (parsed.hostname or "").lower().rstrip(".")
@@ -70,6 +77,38 @@ def validate_and_detect_platform(raw_url: str) -> Tuple[str, PlatformType]:
         status_code=400,
         detail="Unsupported platform. Only YouTube, TikTok, Instagram, and Pinterest links are supported.",
     )
+
+
+async def normalize_instagram_post(url: str) -> str:
+    parsed = urlparse(url)
+    match = INSTAGRAM_POST_RE.match(parsed.path)
+    if not match and INSTAGRAM_SHARE_RE.fullmatch(parsed.path):
+        try:
+            async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
+                for _ in range(3):
+                    _, platform = validate_and_detect_platform(url)
+                    if platform != "instagram":
+                        break
+                    response = await client.get(url)
+                    location = response.headers.get("location")
+                    if not response.is_redirect or not location:
+                        break
+                    url = urljoin(url, location)
+                    _, platform = validate_and_detect_platform(url)
+                    if platform != "instagram":
+                        break
+                    match = INSTAGRAM_POST_RE.match(urlparse(url).path)
+                    if match:
+                        break
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail="Instagram could not resolve the share link. Try the direct Reel or post link.") from exc
+        if not match:
+            raise HTTPException(status_code=422, detail="Instagram did not resolve this share link. Try the direct Reel or post link.")
+    if not match:
+        raise HTTPException(status_code=400, detail="Use a public Instagram post or Reel link.")
+    kind, shortcode = match.groups()
+    kind = "reel" if kind.lower() == "reels" else kind.lower()
+    return f"https://www.instagram.com/{kind}/{shortcode}/"
 
 
 def validate_pinimg_url(raw_url: str) -> str:

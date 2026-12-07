@@ -14,7 +14,7 @@ export interface FormatOption {
 export interface MediaInfoResponse {
   title: string;
   platform: PlatformType;
-  media_type: "video" | "image";
+  media_type: DownloadMode;
   thumbnail: string | null;
   uploader: string | null;
   duration: number | null;
@@ -78,6 +78,7 @@ export function buildDownloadUrl(url: string, format: FormatOption): string {
     url,
     mode: format.mode,
     quality: format.quality,
+    format: format.ext,
   });
   return `${API_BASE}/api/download?${params.toString()}`;
 }

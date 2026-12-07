@@ -1,6 +1,6 @@
 # SnapFetch — Multi-Platform Media Downloader
 
-Full-stack web application for downloading media from **YouTube** (MP4 video & MP3 audio), **TikTok** (watermark-free streams), **Instagram** (Reels & posts), and **Pinterest** (videos & high-resolution image pins).
+Full-stack web application for downloading public media from **YouTube**, **TikTok**, **Instagram**, and **Pinterest**. The format menu lists the choices returned for each link. With the FFmpeg backend, these can include MP4 and WebM at the source's available resolutions, MP3 at 128, 192, or 320 kbps, M4A, Opus, FLAC, and WAV.
 
 > **Notice:** Intended for personal archival, Creative Commons content, or media you have permission to download. Respect creator copyrights and each platform's Terms of Service.
 
@@ -75,7 +75,7 @@ docker compose --profile proxy up --build
 
 ### 1. Backend (FastAPI)
 
-Requires **Python 3.10+** and **FFmpeg** on `PATH` (`winget install Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Linux).
+Requires **Python 3.10+**, **FFmpeg** on `PATH` (`winget install Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Linux), and **Node.js 22+** or **Deno 2.6+** for YouTube extraction.
 
 ```bash
 cd backend
@@ -93,10 +93,13 @@ Requires **Node.js 18+**.
 ```bash
 cd frontend
 npm install
+# Set NEXT_PUBLIC_API_URL=http://localhost:8000 in .env.local to use FastAPI.
 npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+If `NEXT_PUBLIC_API_URL` is blank, SnapFetch uses the built-in Next.js routes for direct media streams. See the [deployment guide](DEPLOY.md) to enable the full format menu on Vercel.
 
 ---
 

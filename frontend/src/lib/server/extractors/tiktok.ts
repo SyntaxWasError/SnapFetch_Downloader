@@ -1,9 +1,8 @@
 import type { DownloadMode, FormatOption, MediaInfoResponse } from "@/lib/api";
-import { resolveWithCobalt, type ResolvedStream } from "./cobalt";
-import { ApiError, BROWSER_UA, sanitizeFilename } from "../validators";
+import type { ResolvedStream } from "./cobalt";
+import { ApiError, BROWSER_UA, isAllowedMediaCdnUrl, sanitizeFilename } from "../validators";
 
 interface TikWmData {
-  id?: string;
   title?: string;
   cover?: string;
   origin_cover?: string;
@@ -19,16 +18,18 @@ interface TikWmData {
 
 interface TikWmResponse {
   code?: number;
-  msg?: string;
   data?: TikWmData;
 }
 
 function absolutizeTikWmUrl(pathOrUrl?: string): string | null {
   if (!pathOrUrl) return null;
-  if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
-    return pathOrUrl;
+  try {
+    const url = new URL(pathOrUrl, "https://www.tikwm.com");
+    if (url.protocol === "http:") url.protocol = "https:";
+    return isAllowedMediaCdnUrl(url.href) ? url.href : null;
+  } catch {
+    return null;
   }
-  return `https://www.tikwm.com${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
 }
 
 async function fetchTikWm(url: string): Promise<TikWmData> {
@@ -43,16 +44,14 @@ async function fetchTikWm(url: string): Promise<TikWmData> {
     body: form.toString(),
     signal: AbortSignal.timeout(15_000),
   });
-
   if (!res.ok) {
     throw new ApiError("TikTok extractor service is temporarily unavailable.", 502);
   }
-
   const payload = (await res.json()) as TikWmResponse;
   if (payload.code !== 0 || !payload.data) {
     throw new ApiError(
-      payload.msg || "Could not extract this TikTok link. Make sure the video is public.",
-      400,
+      "Could not retrieve this TikTok post. Check that the video is public.",
+      422,
     );
   }
   return payload.data;
@@ -61,49 +60,43 @@ async function fetchTikWm(url: string): Promise<TikWmData> {
 export async function extractTikTokInfo(url: string): Promise<MediaInfoResponse> {
   const data = await fetchTikWm(url);
   const formats: FormatOption[] = [];
-
-  if (data.hdplay) {
+  const hd = absolutizeTikWmUrl(data.hdplay);
+  const standard = absolutizeTikWmUrl(data.play);
+  if (hd || standard) {
     formats.push({
       id: "video-best",
-      label: "Best HD Video (MP4)",
+      label: "Best available",
       mode: "video",
       quality: "best",
       ext: "mp4",
-      note: "No watermark · HD",
     });
   }
-
-  if (data.play) {
+  if (hd && standard && hd !== standard) {
     formats.push({
-      id: "video-720",
-      label: data.hdplay ? "Standard Video (MP4)" : "Best Video (MP4)",
+      id: "video-standard",
+      label: "Standard",
       mode: "video",
-      quality: data.hdplay ? "720" : "best",
+      quality: "standard",
       ext: "mp4",
-      note: "No watermark",
     });
   }
-
-  if (data.music) {
+  if (absolutizeTikWmUrl(data.music)) {
     formats.push({
-      id: "audio-192",
-      label: "Original Sound (MP3)",
+      id: "audio-mp3-original",
+      label: "Original sound · MP3",
       mode: "audio",
-      quality: "192kbps",
+      quality: "original",
       ext: "mp3",
-      note: "Audio only",
     });
   }
-
   if (formats.length === 0) {
-    throw new ApiError("No downloadable streams found for this TikTok post.", 400);
+    throw new ApiError("No downloadable streams found for this TikTok post.", 422);
   }
-
   const author = data.author?.nickname || (data.author?.unique_id ? `@${data.author.unique_id}` : null);
   return {
     title: data.title?.trim() || "TikTok Video",
     platform: "tiktok",
-    media_type: "video",
+    media_type: formats.some((format) => format.mode === "video") ? "video" : "audio",
     thumbnail: absolutizeTikWmUrl(data.origin_cover || data.cover),
     uploader: author,
     duration: typeof data.duration === "number" ? Math.round(data.duration) : null,
@@ -116,38 +109,28 @@ export async function resolveTikTokDownload(
   url: string,
   mode: DownloadMode,
   quality: string,
+  format: string | null,
 ): Promise<ResolvedStream> {
-  try {
-    const data = await fetchTikWm(url);
-    const baseName = sanitizeFilename(data.title || "", "tiktok_video");
+  const data = await fetchTikWm(url);
+  const baseName = sanitizeFilename(data.title || "", "tiktok_video");
 
-    if (mode === "audio") {
-      const musicUrl = absolutizeTikWmUrl(data.music);
-      if (!musicUrl) throw new ApiError("No audio track available for this TikTok.", 400);
-      return {
-        downloadUrl: musicUrl,
-        filename: `${baseName}.mp3`,
-        contentType: "audio/mpeg",
-      };
+  if (mode === "audio" && (!format || format === "mp3") && (quality === "original" || (!format && ["best", "192kbps"].includes(quality)))) {
+    const musicUrl = absolutizeTikWmUrl(data.music);
+    if (musicUrl) {
+      return { downloadUrl: musicUrl, filename: baseName + ".mp3", contentType: "audio/mpeg" };
     }
-
-    const chosenUrl =
-      quality === "best"
-        ? absolutizeTikWmUrl(data.hdplay || data.play)
-        : absolutizeTikWmUrl(data.play || data.hdplay);
-
-    if (!chosenUrl) {
-      throw new ApiError("No video stream available for this TikTok.", 400);
-    }
-
-    return {
-      downloadUrl: chosenUrl,
-      filename: `${baseName}.mp4`,
-      contentType: "video/mp4",
-    };
-  } catch (err) {
-    const fallback = await resolveWithCobalt(url, mode, quality);
-    if (fallback) return fallback;
-    throw err;
   }
+
+  if (mode === "video" && (!format || format === "mp4")) {
+    const hd = absolutizeTikWmUrl(data.hdplay);
+    const standard = absolutizeTikWmUrl(data.play);
+    const chosenUrl = quality === "best"
+      ? hd || standard
+      : quality === "standard" || (!format && quality === "720") ? standard : null;
+    if (chosenUrl) {
+      return { downloadUrl: chosenUrl, filename: baseName + ".mp4", contentType: "video/mp4" };
+    }
+  }
+
+  throw new ApiError("The requested TikTok format is unavailable. Check the link again.", 422);
 }

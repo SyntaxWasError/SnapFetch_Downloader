@@ -107,22 +107,20 @@ export function validateAndDetectPlatform(rawUrl: string): {
 export function isAllowedMediaCdnUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    if (parsed.username || parsed.password) return false;
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
     const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
 
     // Allow configured Cobalt instance host if present
     const cobaltEnv = process.env.COBALT_API_URL;
     if (cobaltEnv) {
       try {
-        const cobaltHost = new URL(cobaltEnv).hostname.toLowerCase().replace(/\.$/, "");
-        if (host === cobaltHost) return true;
+        if (parsed.origin === new URL(cobaltEnv.trim()).origin) return true;
       } catch {
         // Ignore malformed env
       }
     }
 
-    return ALLOWED_MEDIA_CDN_SUFFIXES.some(
+    return !parsed.port && ALLOWED_MEDIA_CDN_SUFFIXES.some(
       (suffix) => host === suffix || host.endsWith(`.${suffix}`),
     );
   } catch {

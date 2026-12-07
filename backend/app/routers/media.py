@@ -6,9 +6,9 @@ from fastapi.responses import FileResponse
 
 from app.config import get_settings
 from app.limiter import limiter
-from app.schemas import DownloadMode, HealthResponse, MediaInfoResponse, QualityOption, UrlRequest
+from app.schemas import DownloadMode, HealthResponse, MediaInfoResponse, OutputFormat, UrlRequest
 from app.services.extractor import download_media_file, extract_media_info, has_ffmpeg
-from app.services.validators import validate_and_detect_platform
+from app.services.validators import normalize_instagram_post, validate_and_detect_platform
 
 router = APIRouter(prefix="/api", tags=["media"])
 settings = get_settings()
@@ -28,6 +28,8 @@ async def health_check() -> HealthResponse:
 @limiter.limit(settings.rate_limit_info)
 async def fetch_media_info(request: Request, payload: UrlRequest) -> MediaInfoResponse:
     url, platform = validate_and_detect_platform(payload.url)
+    if platform == "instagram":
+        url = await normalize_instagram_post(url)
     return await extract_media_info(url=url, platform=platform, settings=settings)
 
 
@@ -38,14 +40,18 @@ async def download_media(
     background_tasks: BackgroundTasks,
     url: str = Query(..., min_length=8, max_length=2048),
     mode: DownloadMode = Query("video"),
-    quality: QualityOption = Query("best"),
+    quality: str = Query("best", max_length=12),
+    output_format: OutputFormat | None = Query(None, alias="format"),
 ) -> FileResponse:
     validated_url, platform = validate_and_detect_platform(url)
+    if platform == "instagram":
+        validated_url = await normalize_instagram_post(validated_url)
     temp_dir, file_path, filename, media_type = await download_media_file(
         url=validated_url,
         platform=platform,
         mode=mode,
         quality=quality,
+        output_format=output_format,
         settings=settings,
     )
     background_tasks.add_task(shutil.rmtree, temp_dir, ignore_errors=True)

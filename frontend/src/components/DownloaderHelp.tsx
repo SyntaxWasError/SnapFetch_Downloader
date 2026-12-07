@@ -10,7 +10,7 @@ const questions = [
   },
   {
     title: "What can I download?",
-    answer: "SnapFetch shows the formats available for each link. These may include MP4 video, YouTube MP3 audio, or a Pinterest image at its original resolution.",
+    answer: "The format menu shows what each link supports. Video options can include MP4 and WebM at different resolutions. With the FFmpeg engine, audio options can include MP3, M4A, Opus, FLAC, and WAV.",
   },
   {
     title: "Where do downloads go?",

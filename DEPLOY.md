@@ -1,6 +1,10 @@
 # Deployment Guide — Vercel (Frontend) + Railway / Render (Backend)
 
-Because the backend uses **FFmpeg** and **`yt-dlp`** inside a container, deploy the backend to **Railway** or **Render**, and deploy the Next.js frontend to **Vercel**.
+Use the FastAPI container on **Railway** or **Render** with the Next.js frontend on **Vercel**. The container uses **`yt-dlp`**, a JavaScript runtime for YouTube, and **FFmpeg** to merge separate video and audio streams and convert audio. Video resolution choices come from the source and use the shorter edge for portrait clips.
+
+For the existing SnapFetch deployment, deploy the container in Step 2, set its CORS origin to `https://snap-fetch-downloader.vercel.app`, set `NEXT_PUBLIC_API_URL` on the existing Vercel project to the backend's HTTPS origin, then redeploy the frontend. The backend's `/api/health` should show `"ffmpeg_available": true`. Test a short public Instagram Reel and a YouTube clip that advertises 1080p after connecting the backend.
+
+When the Vercel API URL is blank, the built-in routes can pass through supported direct streams. A private or authorized [Cobalt API instance](https://github.com/imputnet/cobalt/blob/main/docs/api.md) can serve as an optional fallback via `COBALT_API_URL` and `COBALT_API_KEY`. The full format menu requires the FastAPI container.
 
 ---
 

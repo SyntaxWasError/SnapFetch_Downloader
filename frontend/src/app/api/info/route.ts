@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     if (err instanceof ApiError) {
       return NextResponse.json({ detail: err.message }, { status: err.status });
     }
-    const message = err instanceof Error ? err.message : "Failed to inspect media link.";
-    return NextResponse.json({ detail: message }, { status: 500 });
+    console.error("Media inspection failed:", err instanceof Error ? err.name : "unknown error");
+    return NextResponse.json({ detail: "The media source could not be reached. Try again." }, { status: 502 });
   }
 }

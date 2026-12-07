@@ -190,7 +190,7 @@ export default function HomePage() {
       title: result.media.title,
       url: result.url,
       platform: result.media.platform,
-      format: format.label,
+      format: format.label.includes(format.ext.toUpperCase()) ? format.label : `${format.label} · ${format.ext.toUpperCase()}`,
       requestedAt: Date.now(),
     };
     updateHistory((entries) => [record, ...entries].slice(0, HISTORY_LIMIT));
@@ -301,7 +301,7 @@ export default function HomePage() {
               <p className="sr-only" role="status">{result ? "Media ready. Choose a download format." : ""}</p>
               {loading && <StatusBanner variant="info" message="Looking up the media and available formats…" />}
               {notice && <StatusBanner variant="info" message={notice} />}
-              {result && <MediaPreviewCard media={result.media} sourceUrl={result.url} onDownloadStart={handleDownloadStart} />}
+              {result && <MediaPreviewCard key={result.url} media={result.media} sourceUrl={result.url} onDownloadStart={handleDownloadStart} />}
 
               <section className="platform-section" aria-labelledby="platform-title">
                 <div className="section-heading"><h2 id="platform-title">Supported platforms</h2></div>
