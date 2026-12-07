@@ -11,8 +11,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg nodejs ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user and ephemeral download directory
-RUN useradd --create-home --shell /usr/sbin/nologin appuser \
+# Create non-root user (UID 1000 required by Hugging Face Spaces) and ephemeral download directory
+RUN useradd -m -u 1000 --shell /usr/sbin/nologin appuser \
     && mkdir -p /app /tmp/mediadl \
     && chown -R appuser:appuser /app /tmp/mediadl
 
