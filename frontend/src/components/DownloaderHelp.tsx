@@ -47,12 +47,20 @@ export function DownloaderHelp({ health, checking, onRefresh }: DownloaderHelpPr
         <h2 id="engine-title">Engine status</h2>
         <p role="status">
           {checking ? "Checking connection…" : health?.status === "ok"
-            ? "The API is online and FFmpeg is available."
+            ? health.engine === "nextjs-serverless"
+              ? "The built-in Vercel serverless engine is online and ready."
+              : "The API is online and FFmpeg is available."
             : health?.status === "degraded"
               ? "The API is online. FFmpeg features, including audio conversion, may be unavailable."
               : "The API is unreachable. Check that the SnapFetch backend is running."}
         </p>
-        {health && <p className="engine-version">yt-dlp {health.yt_dlp_version}</p>}
+        {health && (
+          <p className="engine-version">
+            {health.engine === "nextjs-serverless"
+              ? `Engine: ${health.yt_dlp_version}`
+              : `yt-dlp ${health.yt_dlp_version}`}
+          </p>
+        )}
         <button type="button" className="outline-button" onClick={onRefresh} disabled={checking}>
           <RefreshCw size={16} className={checking ? "spinner" : undefined} aria-hidden="true" /> Check again
         </button>

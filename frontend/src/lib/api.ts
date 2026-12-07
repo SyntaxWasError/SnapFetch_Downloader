@@ -26,15 +26,12 @@ export interface HealthResponse {
   status: "ok" | "degraded";
   ffmpeg_available: boolean;
   yt_dlp_version: string;
+  engine?: string;
 }
 
-const rawApiBase = process.env.NEXT_PUBLIC_API_URL;
+const rawApiBase = process.env.NEXT_PUBLIC_API_URL?.trim();
 const API_BASE = (
-  rawApiBase === undefined
-    ? "http://localhost:8000"
-    : rawApiBase === "/"
-      ? ""
-      : rawApiBase
+  !rawApiBase || rawApiBase === "/" ? "" : rawApiBase
 ).replace(/\/+$/, "");
 
 export async function fetchHealth(): Promise<HealthResponse> {
